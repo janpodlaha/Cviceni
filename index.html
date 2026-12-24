@@ -396,7 +396,7 @@ const LOG="cviceni_trenink_log_v1",MEAL="cviceni_meals_v2",NOTE="cviceni_notes_v
 const get=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))||d}catch(e){return d}},raw=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}},put=(k,v)=>{raw(k,v);if(k!==DRAFT)Zal.soon()};
 /* ---------- ZÁLOHA (jen v nainstalované aplikaci) ----------
    Každý zápis má čas změny m, smazané záznamy zůstávají v GONE, takže se při slučování neztratí ani nevrátí. */
-const GONE="cviceni_gone_v1",ZURL="cviceni_zaloha_url",Zal=(()=>{
+const GONE="cviceni_gone_v1",ZKEY="cviceni_zaloha_klic",Zal=(()=>{
  let tm=null,busy=false,again=false;
  const state=()=>({v:2,log:get(LOG,{}),meals:get(MEAL,{}),notes:get(NOTE,[]),gone:get(GONE,{})});
  const say=t=>{const e=$("zst");if(e)e.textContent=t};
@@ -405,13 +405,23 @@ const GONE="cviceni_gone_v1",ZURL="cviceni_zaloha_url",Zal=(()=>{
   const n={};for(const e of[...(b.notes||[]),...(a.notes||[])])if(ok("n|"+e.id,e)&&(!n[e.id]||(e.m||0)>=(n[e.id].m||0)))n[e.id]=e;
   return{v:2,log,meals:{...b.meals,...a.meals},notes:Object.values(n),gone}}
  const store=x=>{raw(LOG,x.log);raw(MEAL,x.meals);raw(NOTE,x.notes);raw(GONE,x.gone)};
- async function sync(){const u=get(ZURL,"");if(!self.PWA||!u)return;if(busy){again=true;return}busy=true;say("Zálohuji…");
-  try{const res=await fetch(u,{cache:"no-store"});const b=await res.json();if(!b||typeof b!=="object")throw 0;const before=JSON.stringify(state()),x=merge(state(),b);store(x);
-   await fetch(u,{method:"POST",body:JSON.stringify(x)}).catch(()=>{});say("Zálohováno na Google Disk v "+new Date().toLocaleTimeString("cs-CZ",{hour:"2-digit",minute:"2-digit"})+".");
-   if(JSON.stringify(x.log)!==JSON.stringify(JSON.parse(before).log)&&st.view!=="do")render()}
-  catch(e){say(navigator.onLine===false?"Bez internetu. Záloha proběhne po připojení.":"Záloha se nepovedla. Zkontroluj adresu skriptu.")}
-  busy=false;if(again){again=false;sync()}}
- return{state,merge,store,sync,soon(){if(!self.PWA)return;clearTimeout(tm);tm=setTimeout(sync,2500)}}})();
+ /* záloha = soubor zaloha.json v SOUKROMÉM repozitáři na GitHubu, klíč je uložený jen v telefonu */
+ const repo=()=>location.hostname.split(".")[0]+"/cviceni-zaloha",enc=t=>{const u=new TextEncoder().encode(t);let b="";for(let i=0;i<u.length;i+=8192)b+=String.fromCharCode(...u.subarray(i,i+8192));return btoa(b)},dec=t=>new TextDecoder().decode(Uint8Array.from(atob(t.replace(/\s/g,"")),c=>c.charCodeAt(0)));
+ const api=async(path,o={})=>{const res=await fetch("https://api.github.com/repos/"+repo()+path,{cache:"no-store",...o,headers:{Accept:"application/vnd.github+json",Authorization:"Bearer "+get(ZKEY,"")}});if(res.ok)return res.json();const e=new Error(res.status);e.code=res.status;throw e};
+ let priv=false;
+ async function sync(retry){if(!self.PWA||!get(ZKEY,""))return;if(busy){again=true;return}busy=true;clearTimeout(tm);tm=null;say("Zálohuji…");let redo=false;
+  try{if(!priv){const i=await api("");if(!i.private){const e=new Error;e.code="public";throw e}priv=true}
+   let old=null,b={};try{old=await api("/contents/zaloha.json");b=JSON.parse(dec(old.content))}catch(e){if(e.code!==404)throw e}
+   const before=JSON.stringify(state().log),x=merge(state(),b);store(x);const txt=JSON.stringify(x);
+   if(!old||txt!==JSON.stringify(b))await api("/contents/zaloha.json",{method:"PUT",body:JSON.stringify({message:"Záloha "+today(),content:enc(txt),...(old?{sha:old.sha}:{})})});
+   say("Zálohováno na GitHub v "+new Date().toLocaleTimeString("cs-CZ",{hour:"2-digit",minute:"2-digit"})+".");raw("cviceni_zaloha_ok",Date.now());
+   if(JSON.stringify(x.log)!==before&&st.view!=="do")render()}
+  catch(e){if((e.code===409||e.code===422)&&!retry)redo=true;else say(e.code==="public"?"Repozitář cviceni-zaloha je veřejný. Přepni ho na soukromý, zálohu do veřejného neuložím.":e.code===401?"Klíč neplatí nebo vypršel. Vytvoř nový a vlož ho sem.":e.code===404?"Repozitář "+repo()+" nevidím. Zkontroluj, že existuje a klíč k němu má přístup.":e.code===403?"Klíč nemá právo zapisovat. Potřebuje oprávnění Contents: Read and write.":"Bez spojení. Zápisy jsou v telefonu, záloha se doplní později.")}
+  busy=false;if(redo)return sync(true);if(again){again=false;soon()}}
+ /* během tréninku nejvýš jednou za 3 minuty, jinak hned; při odložení telefonu také hned */
+ function soon(){if(!self.PWA||!get(ZKEY,"")||tm)return;tm=setTimeout(sync,st.view==="do"&&st.tab==="work"?18e4:2500)}
+ document.addEventListener("visibilitychange",()=>{if(document.hidden&&tm)sync()});
+ return{state,merge,store,sync,soon,repo}})();
 const save=(name,text,type)=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5e3)};
 const today=()=>{const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
 const esc=s=>String(s).replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";"),cz=n=>String(n).replace(".",","),dcz=s=>{const[a,b,c]=String(s).split("-");return c?`${+c}. ${+b}. ${a}`:s};
@@ -501,7 +511,7 @@ function complete(){
  stopSw();const d=draft(),t=(d.t=d.t||{})[st.day]=d.t[st.day]||{a:Date.now()},a=d.s[x.id]=d.s[x.id]||[],fix=!!a[st.set];a[st.set]={weight:w,reps:r};if(!fix)t.b=Date.now();saveEntry(x,d);
  if(!fix){const q=steps(),i=q.findIndex(o=>o.x===x&&o.r===st.set),free=o=>!(d.s[o.x.id]||[])[o.r],n=q.slice(i+1).find(free)||q.find(free);
   if(n){st.ex=n.x.id;st.set=n.r;rest={end:Date.now()+x.rest*1000};$("rsec").textContent=x.rest;$("rnext").textContent=`Pauza. Dál ${tag(n.x)}, série ${n.r+1}: ${MOVES[mv(n.x)].n}`;$("rest").hidden=false}else{rest=null;$("rest").hidden=true}}
- if(doneAll()>=total()){st.view="sum";renderWork();scrollTo(0,0)}else{renderWork();$("work").scrollIntoView({block:"start"})}
+ if(doneAll()>=total()){st.view="sum";Zal.sync();renderWork();scrollTo(0,0)}else{renderWork();$("work").scrollIntoView({block:"start"})}
 }
 document.addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;const s=b.dataset;
  if(s.d){st.day=s.d;st.ex=null;st.set=0;stopSw();pickView();renderWork();scrollTo(0,0)}
@@ -517,7 +527,9 @@ document.addEventListener("click",e=>{const b=e.target.closest("button");if(!b)r
  else if(b.id==="sw"){if(sw){$("rp").value=Math.max(1,Math.round((Date.now()-sw.t)/1000));stopSw();b.textContent="Spustit stopky"}else{sw={t:Date.now()};sw.i=setInterval(()=>{const q=$("sw");if(q)q.textContent="Stop: "+Math.round((Date.now()-sw.t)/1000)+" s"},200)}}
  else if(s.t){st.tab=s.t;render();scrollTo(0,0)}
  else if(s.del){const[id,date,i]=s.del.split("|"),l=get(LOG,{});(l[id]||[]).splice(+i,1);raw(GONE,{...get(GONE,{}),[id+"|"+date]:Date.now()});put(LOG,l);const d=draft();if(date===d.date){delete d.s[id];delete d.r[id];put(DRAFT,d)}renderHist()}
- else if(b.id==="zsave"){const u=$("zurl").value.trim();if(u&&!/^https:\/\/script\.google\.com\//.test(u)){$("zst").textContent="Adresa má začínat https://script.google.com/";return}raw(ZURL,u);$("zst").textContent=u?"Uloženo.":"Automatická záloha je vypnutá.";Zal.sync()}
+ else if(b.id==="zsave"){const u=$("zkey").value.trim();if(!/^github_pat_\w{20,}$/.test(u)){$("zst").textContent="Klíč má začínat github_pat_";return}raw(ZKEY,u);renderHist();Zal.sync()}
+ else if(b.id==="znow")Zal.sync();
+ else if(b.id==="zoff"){raw(ZKEY,"");renderHist();$("zst").textContent="Automatická záloha je vypnutá, klíč jsem z telefonu smazal."}
  else if(b.id==="zdown")save("Cviceni_zaloha_"+today()+".json",JSON.stringify(Zal.state()),"application/json");
  else if(b.id==="zup")$("zfile").click();
  else if(b.id==="copy"){const rows=[["Datum","Cvik","Série","Váha (kg)","Opakování/sekundy","RIR"]],l=get(LOG,{});for(const id in l)for(const n of l[id])n.sets.forEach((q,i)=>rows.push([n.date,nameOf(id),i+1,q.weight==null?"-":cz(q.weight),q.reps,n.rir]));
@@ -537,9 +549,9 @@ function chart(p,u){if(p.length<2)return'<p class="mut">Graf se ukáže od druh�
  return`<svg viewBox="0 0 350 90" role="img" aria-label="Vývoj"><polyline points="${q.map(c=>c.join()).join(" ")}" fill="none" stroke="var(--red)" stroke-width="2.5"/>${q.map(c=>`<circle cx="${c[0]}" cy="${c[1]}" r="3.5" fill="var(--red)"/>`).join("")}<text x="0" y="18" font-size="13" fill="currentColor">${cz(Math.round(hi*10)/10)} ${u}</text>${lo<hi?`<text x="0" y="80" font-size="13" fill="currentColor">${cz(Math.round(lo*10)/10)} ${u}</text>`:""}</svg>`}
 function renderHist(){const l=get(LOG,{}),ids=allEx.map(x=>x.id).filter(i=>l[i]&&l[i].length);
  $("vHist").innerHTML=(ids.length?`<button id="copy">${self.PWA?"Stáhnout historii do Excelu":"Kopírovat historii pro Excel"}</button>`:'<p>Zatím nic uloženého. Po první zapsané sérii se tu objeví záznam a pak i graf.</p>')+ids.map(i=>{const e=l[i],nw=e[0].sets[0].weight==null;return`<div class="row"><h3>${nameOf(i)}</h3>${chart(e.map(n=>nw?n.sets.reduce((a,s)=>a+s.reps,0)/n.sets.length:Math.max(...n.sets.map(s=>s.weight))),nw?"s":"kg")}${e.map((n,j)=>`<div class="ent"><span>${esc(dcz(n.date))}: ${esc(fmt(n,nw))}</span><button data-del="${i}|${esc(n.date)}|${j}">Smazat</button></div>`).slice(-6).reverse().join("")}</div>`}).join("")+
- `<h2>Pravidlo progresu</h2><ul><li>Všechny série na horní hranici opakování: příště přidej. Složené cviky +2,5 kg, izolace +1–2 kg, tedy nejbližší krok jednoruček.</li><li>Nezvládneš dolní hranici opakování: o krok zpět.</li><li>V supersérii drž pauzu, i když se cítíš svěží.</li><li>Každých 5–6 týdnů odlehčený týden: 60 % váhy, 2 série na cvik.</li></ul>`+(self.PWA?`<h2>Záloha</h2><p>Zápisy jsou uložené v tomto telefonu. Občas si stáhni zálohu, nebo zapni automatickou na Google Disk.</p>
+ `<h2>Pravidlo progresu</h2><ul><li>Všechny série na horní hranici opakování: příště přidej. Složené cviky +2,5 kg, izolace +1–2 kg, tedy nejbližší krok jednoruček.</li><li>Nezvládneš dolní hranici opakování: o krok zpět.</li><li>V supersérii drž pauzu, i když se cítíš svěží.</li><li>Každých 5–6 týdnů odlehčený týden: 60 % váhy, 2 série na cvik.</li></ul>`+(self.PWA?`<h2>Záloha</h2><p>Zápisy jsou uložené v tomto telefonu. Občas si stáhni zálohu, nebo zapni automatickou.</p>
  <p style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0"><button id="zdown">Stáhnout zálohu</button><button id="zup">Obnovit ze zálohy</button><input type="file" id="zfile" accept=".json,application/json" hidden></p>
- <label for="zurl" class="mut">Adresa skriptu Google (automatická záloha)</label><input id="zurl" type="url" autocomplete="off" placeholder="https://script.google.com/…" value="${esc(get(ZURL,""))}" style="display:block;width:100%;height:48px;border:1px solid var(--line);border-radius:10px;background:var(--soft);padding:0 12px;margin:4px 0 8px"><button id="zsave">Uložit adresu</button><p class="mut" id="zst" aria-live="polite" style="margin-top:8px"></p>`:"");
+ ${get(ZKEY,"")?`<h3>Automatická záloha na GitHub je zapnutá</h3><p style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0"><button id="znow">Zálohovat teď</button><button id="zoff">Vypnout</button></p>`:`<h3>Automatická záloha na GitHub</h3><ol style="padding-left:20px;margin:6px 0 12px"><li><a href="https://github.com/new?name=cviceni-zaloha&visibility=private" target="_blank" rel="noopener">Založ repozitář cviceni-zaloha</a> a nech ho soukromý (Private).</li><li><a href="https://github.com/settings/personal-access-tokens/new?name=Zaloha+cviceni&description=Zaloha+aplikace+Cviceni&expires_in=366&contents=write" target="_blank" rel="noopener">Vytvoř klíč</a>. U Repository access zvol Only select repositories a vyber cviceni-zaloha.</li><li>Klíč zkopíruj a vlož sem.</li></ol><label for="zkey" class="mut">Klíč (začíná github_pat_)</label><input id="zkey" type="password" autocomplete="off" style="display:block;width:100%;height:48px;border:1px solid var(--line);border-radius:10px;background:var(--soft);padding:0 12px;margin:4px 0 8px"><button id="zsave">Zapnout zálohu</button>`}<p class="mut" id="zst" aria-live="polite" style="margin-top:8px">${get("cviceni_zaloha_ok",0)?"Naposledy "+new Date(get("cviceni_zaloha_ok",0)).toLocaleString("cs-CZ",{dateStyle:"short",timeStyle:"short"})+".":""}</p>`:"");
  if($("zfile"))$("zfile").onchange=e=>{const q=e.target.files[0];if(!q)return;q.text().then(t=>{const b=JSON.parse(t);if(!b.log)throw 0;const L=get(LOG,{}),N=get(NOTE,[]),now=Date.now();
   /* co v telefonu chybí, vrátí se i po smazání; co v něm je, zůstává */
   for(const id in b.log)for(const n of b.log[id])if(!(L[id]||[]).some(z=>z.date===n.date))n.m=now;for(const n of b.notes||[])if(!N.some(z=>z.id===n.id))n.m=now;
