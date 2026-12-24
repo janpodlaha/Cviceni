@@ -4,6 +4,8 @@ Aplikace pro silový trénink s 3D ukázkami cviků. Funguje v prohlížeči i j
 
 Zápisy tréninků zůstávají v telefonu, v tomto repozitáři žádné nejsou.
 
+Jak aplikaci upravit je v [NAVOD.md](NAVOD.md).
+
 ## Použité zdroje
 
 - Tvar postavy vychází z [MakeHuman](https://github.com/makehumancommunity/makehuman) (CC0).

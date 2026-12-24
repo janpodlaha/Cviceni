@@ -1,0 +1,6 @@
+nastroje/postava/makehuman/
+nastroje/postava/__pycache__/
+nastroje/postava/*.npz
+nastroje/postava/*.npy
+nastroje/postava/*.png
+nastroje/postava/*.jpg
